@@ -29,13 +29,13 @@ afterEach(() => {
 });
 const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
-/** The alpha workspace: the `alpha` route (team SV) is the default chat home, the `shop` route (team VAH) the home of SHOP_CHANNEL. */
+/** The alpha workspace: the `alpha` route (team SV) is the default chat home, the `shop` route (team SHP) the home of SHOP_CHANNEL. */
 function config(o: { chat?: string | null; chats?: { channel: string; name: string }[] } = {}): State {
   return {
     ...emptyState(),
     limits: { maxThreads: 3, costCap: 10, proactive: false },
     workspaces: [{ name: "alpha", channels: chans("alpha", SLACK_TEAM), chat: o.chat === undefined ? "alpha" : o.chat, chats: o.chats ?? [{ channel: SHOP_CHANNEL, name: "shop" }] }],
-    routes: [fakeRoute("alpha", "alpha", "SV", "acme/alpha", { required: [] }), fakeRoute("shop", "alpha", "VAH", "acme/Shop", { required: [] })],
+    routes: [fakeRoute("alpha", "alpha", "SV", "acme/alpha", { required: [] }), fakeRoute("shop", "alpha", "SHP", "acme/Shop", { required: [] })],
     connectors: [fakeConnector()],
   };
 }
