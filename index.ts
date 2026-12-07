@@ -1,4 +1,4 @@
-// The Slack channel (docs/channel-plugins-design.md §3). Slack's Events API: the signature, the url_verification handshake, and a mention as a question for its chat home; the lines of its chat
+// The Slack channel. Slack's Events API: the signature, the url_verification handshake, and a mention as a question for its chat home; the lines of its chat
 // tasks in their threads (sanitised, a question with the fixed answer line), the reactions on the mention, and the owner DMs. Nothing here logs
 // a body, a token or a secret.
 import type { ChannelEvent, ChannelModule, Env, Origin } from "./channel-contract.ts";

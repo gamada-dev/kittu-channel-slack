@@ -1,7 +1,6 @@
-// Slack questions on a runner route (docs/kittu-coordinator-design.md phase 2, D9, D10, D22): a chat home that is a route, per workspace and per channel; the question sent to the runner as a
-// `question` job; the thread hears the runner's questions and gates (with how to answer), the queued and still-working lines, and the answer (the runner's `result`). Old link threads (D9) and who may
-// ask (§6). The hub runs in-process on node:sqlite with the kind-free fake runner (test/fake-runner.ts), a fake Linear and a fake Slack; the clock is faked (Date only).
-// Ported from the retired runner adapter's hub-slack suite (the case map of 2026-12-07 in docs/records/).
+// Slack questions on a runner route: a chat home that is a route, per workspace and per channel; the question sent to the runner as a
+// `question` job; the thread hears the runner's questions and gates (with how to answer), the queued and still-working lines, and the answer (the runner's `result`). Old link threads and who may
+// ask. The hub runs in-process on node:sqlite with the kind-free fake runner (test/fake-runner.ts), a fake Linear and a fake Slack; the clock is faked (Date only).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { answerHome } from "../../../src/chat";
 import { MENTION_TO_ANSWER } from "../client.ts";
@@ -228,7 +227,7 @@ describe("the thread (D10, D22)", () => {
 });
 
 describe("old link threads (D9)", () => {
-  /** A link chat task in thread 50.1 of C0GENERAL1, made while the default home was the hc project (a row from before phase 3: no runner). */
+  /** A link chat task in thread 50.1 of C0GENERAL1, made while the default home was the hc project (an old row: no runner). */
   const linkTask = (w: ReturnType<typeof world>) => {
     const id = w.hub.sv.createChat({ question: "old q", kind: "slack", ws: "alpha", thread: "C0GENERAL1:50.1", meta: { ts: "50.1", member: "UASK" } }, { workspace: "alpha", project: "alpha-ask", runner: "fake" });
     w.state.db.exec(`UPDATE task SET phase = 'waiting', runner = NULL WHERE id = '${id}'; INSERT INTO attempt (task_id, n, branch, created_at) VALUES ('${id}', 1, NULL, 1)`);
@@ -244,7 +243,7 @@ describe("old link threads (D9)", () => {
   });
 });
 
-describe("who may ask (§6), through the Worker", () => {
+describe("who may ask, through the Worker", () => {
   const ON = { GITHUB_APP_ID: "1", GITHUB_APP_PRIVATE_KEY: "pem", SLACK_BOT_TOKEN__ALPHA: "xoxb-j" };
   const hook = async (r: ReturnType<typeof rig>, id: string, user: string, channel = "C0GENERAL1") => {
     const body = JSON.stringify({ type: "event_callback", event_id: id, team_id: SLACK_TEAM, event: { type: "app_mention", user, channel, ts: "100.5", text: "<@UBOT> what is x?" } });

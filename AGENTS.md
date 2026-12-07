@@ -1,6 +1,6 @@
 # Working on kittu-channel-slack (for agents)
 
-A Kittu channel plugin: Slack webhooks in, a task's lines out (see [README.md](README.md)). Public and generic: no instance's ids, organization or team ids, workspace names, URLs, emails or secret-store item names here; tests use made-up values.
+A Kittu channel plugin: Slack mentions in, and each chat task's progress posted back to its thread (see [README.md](README.md)). Public and generic: no instance's ids, organization or team ids, workspace names, URLs, emails or secret-store item names here; tests use made-up values.
 
 | What | Command |
 | --- | --- |

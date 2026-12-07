@@ -14,7 +14,7 @@ Nothing here logs a body, a token or a secret.
 | File | What |
 | --- | --- |
 | `index.ts` | the plugin module (`export default`: kind `slack`, verify, challenge, tenant, normalize, admit, outbound with `mark`, the owner DM, `homeCheck`) |
-| `client.ts` | the Web API client (`chat.postMessage`, reactions, `conversations.replies`), `slackText` (escapes and strips every mention), the DM |
+| `client.ts` | the Web API client (`chat.postMessage`, reactions), `slackText` (escapes and strips every mention), the DM |
 | `channel-contract.ts` | a byte copy of Kittu's channel contract; the only thing the plugin imports from Kittu |
 | `test/index.test.ts` | unit tests (verify, the handshake, normalize, the home check, the posted text, the client, the DM) |
 | `test/hub-slack.test.ts` | the host suite: questions on Kittu's hub (the thread, the timing lines, who may ask) |
@@ -34,7 +34,7 @@ The workspace's line in Kittu's config is `slack <team id>`.
 
 ## Slack app setup
 
-1. api.slack.com/apps: a new app. Bot scopes: `app_mentions:read`, `chat:write`, `reactions:write`, `channels:history`, `groups:history`, `im:write` (the DM; also turn on the app home's messages tab).
+1. api.slack.com/apps: a new app. Bot scopes: `app_mentions:read`, `chat:write`, `reactions:write`, `im:write` (the DM; also turn on the app home's messages tab).
 2. Event Subscriptions: the request URL `https://<your Worker>/slack-webhook` (set the signing secret on the Worker first: Slack checks the URL when you save), the bot event `app_mention`; turn on Delayed Events so a failed delivery is retried.
 3. Install the app in the workspace, then invite the bot to the channels it should serve.
 
@@ -46,7 +46,7 @@ The workspace's line in Kittu's config is `slack <team id>`.
    ```
    The line's order matters: the first installed channel that offers a capability (code host, tracker, owner DM, chat home check) is the one the core uses.
 2. **Install.** `bash scripts/plugins.sh --lock hub/channels.lock --dir hub/channels --registry` installs it at that commit into `hub/channels/slack/` and regenerates `hub/channels/registry.gen.ts`. `bash scripts/ci.sh` and the Worker's deploy script do this themselves; a deploy installs pinned commits only.
-3. **Secrets and vars** (below) on the Worker, and the webhook URL `https://<your Worker>/slack-webhook` in the slack app's settings.
+3. **Secrets and vars** (above) on the Worker, and the webhook URL `https://<your Worker>/slack-webhook` in the Slack app's settings.
 4. **Before the commit is pushed**, Kittu's gate can take it from a local clone: `KITTU_PLUGIN_SRC=slack=<path of this clone> bash scripts/ci.sh`.
 
 ## Develop

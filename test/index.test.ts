@@ -98,7 +98,7 @@ describe("the Slack client", () => {
     const seen: { method: string; headers: Headers; body: string }[] = [];
     const f = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const method = String(input).replace("https://slack.com/api/", "");
-      const body = String(init?.body instanceof URLSearchParams ? init.body.toString() : init?.body);
+      const body = String(init?.body);
       seen.push({ method, headers: new Headers(init?.headers), body });
       return Response.json(reply(method, body));
     }) as typeof fetch;
@@ -118,23 +118,13 @@ describe("the Slack client", () => {
     expect(logs.join("\n")).not.toContain("xoxb-secret");
   });
 
-  it("reads a thread page by page and returns the newest messages; any failure is null / false, never a throw", async () => {
-    const pages = [
-      { ok: true, messages: Array.from({ length: 3 }, (_, i) => ({ user: "U1", text: `a${i}` })), response_metadata: { next_cursor: "c2" } },
-      { ok: true, messages: [{ text: "b0" }, { user: "U2", text: "b1" }] },
-    ];
-    const { seen, f } = fake((_m, body) => (body.includes("cursor=c2") ? pages[1] : pages[0]));
-    expect(await slackClient("t", f).replies("C1", "100.5", 3)).toEqual([{ user: "U1", text: "a2" }, { user: null, text: "b0" }, { user: "U2", text: "b1" }]);
-    expect(seen.map((s) => s.method)).toEqual(["conversations.replies", "conversations.replies"]);
-    expect(seen[0].body).toBe("channel=C1&ts=100.5&limit=200");
+  it("any failure is false, never a throw", async () => {
     const bad = fake(() => ({ ok: false, error: "not_in_channel" }));
-    expect(await slackClient("t", bad.f).replies("C1", "1.1", 30)).toBeNull();
     expect(await slackClient("t", bad.f).post("C1", "1.1", "x")).toBe(false);
     const down = (async () => {
       throw new TypeError("network");
     }) as typeof fetch;
     expect(await slackClient("t", down).post("C1", "1.1", "x")).toBe(false);
-    expect(await slackClient("t", down).replies("C1", "1.1", 3)).toBeNull();
   });
 });
 

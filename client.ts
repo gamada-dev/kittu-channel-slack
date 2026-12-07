@@ -1,5 +1,5 @@
 // The Slack channel's client: the chat tasks' lines and reactions, and the owner DMs. One `slackCall` helper (the fetch and log shape: the outcome only, never the token or a body) and the methods
-// the outbound uses. The bot token of a workspace is SLACK_BOT_TOKEN__<SFX> (scopes: chat:write, reactions:write, and channels:history / groups:history to read a thread). The DMs (the
+// the outbound uses. The bot token of a workspace is SLACK_BOT_TOKEN__<SFX> (scopes: chat:write, reactions:write). The DMs (the
 // signature-failure alert and the core's task DMs) go from each workspace's own bot to that workspace's member (SLACK_BOT_TOKEN__<SFX> + ALERT_SLACK_MEMBER__<SFX>); off unless a target has both
 // set. Nothing a sandbox wrote reaches Slack except through slackText.
 import type { Env } from "./channel-contract.ts";
@@ -11,8 +11,6 @@ export const suffixOf = (name: string): string => name.toUpperCase().replace(/-/
 
 /** What the outbound needs of Slack, per workspace. */
 export interface SlackLike {
-  /** The messages of a thread, oldest first, or null when the read failed. At most `max` newest. */
-  replies(channel: string, thread: string, max: number): Promise<{ user: string | null; text: string }[] | null>;
   /** True when Slack accepted the message. `text` is already sanitised by the caller. */
   post(channel: string, thread: string, text: string): Promise<boolean>;
   react(channel: string, ts: string, name: string, add: boolean): Promise<void>;
@@ -29,13 +27,13 @@ export const botToken = (env: Env, ws: string): string | null => {
 
 export type SlackReply = { ok: boolean; error?: string; [k: string]: unknown };
 
-/** One Slack Web API call. `form` for the read methods (conversations.replies does not take a JSON body). Never throws; ok false on any failure. */
-export async function slackCall(token: string, method: string, body: Record<string, unknown>, form = false, fetchFn: typeof fetch = fetch): Promise<SlackReply> {
+/** One Slack Web API call (a JSON body). Never throws; ok false on any failure. */
+export async function slackCall(token: string, method: string, body: Record<string, unknown>, fetchFn: typeof fetch = fetch): Promise<SlackReply> {
   try {
     const res = await fetchFn(API + method, {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": form ? "application/x-www-form-urlencoded" : "application/json; charset=utf-8" },
-      body: form ? new URLSearchParams(Object.entries(body).map(([k, v]) => [k, String(v)])) : JSON.stringify(body),
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const j = (await res.json().catch(() => null)) as SlackReply | null;
@@ -50,24 +48,12 @@ export async function slackCall(token: string, method: string, body: Record<stri
 
 export function slackClient(token: string, fetchFn: typeof fetch = fetch): SlackLike {
   return {
-    async replies(channel, thread, max) {
-      const all: { user: string | null; text: string }[] = [];
-      let cursor = "";
-      for (let page = 0; page < 5; page++) {
-        const r = await slackCall(token, "conversations.replies", { channel, ts: thread, limit: 200, ...(cursor ? { cursor } : {}) }, true, fetchFn);
-        if (!r.ok || !Array.isArray(r.messages)) return null;
-        for (const m of r.messages as { user?: unknown; text?: unknown }[]) all.push({ user: typeof m.user === "string" ? m.user : null, text: typeof m.text === "string" ? m.text : "" });
-        cursor = String((r.response_metadata as { next_cursor?: unknown } | undefined)?.next_cursor ?? "");
-        if (!cursor) break;
-      }
-      return all.slice(-max);
-    },
     async post(channel, thread, text) {
       // parse "none": Slack makes no mention or link of anything in the text; unfurling is off as well
-      return (await slackCall(token, "chat.postMessage", { channel, thread_ts: thread, text, parse: "none", unfurl_links: false, unfurl_media: false }, false, fetchFn)).ok;
+      return (await slackCall(token, "chat.postMessage", { channel, thread_ts: thread, text, parse: "none", unfurl_links: false, unfurl_media: false }, fetchFn)).ok;
     },
     async react(channel, ts, name, add) {
-      await slackCall(token, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name }, false, fetchFn);
+      await slackCall(token, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name }, fetchFn);
     },
   };
 }
