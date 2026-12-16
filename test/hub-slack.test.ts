@@ -114,7 +114,7 @@ describe("a mention files a question (D10)", () => {
     expect(w.task("sv-1")).toMatchObject({ kind: "chat", runner: FAKE_KIND, hc_project: "alpha", title: expect.stringMatching(/^Question: /) });
     await w.drive();
     const [e] = w.f.opened;
-    expect(e).toMatchObject({ job: "sv-1", kind: "question", key: "kittu:sv-1", route: "alpha", repo: "acme/alpha", tail: ["Source: kittu sv-1 slack alpha"] });
+    expect(e).toMatchObject({ job: "sv-1", kind: "question", key: "kittu:sv-1", route: "alpha", repo: "acme/alpha", tail: ["Source: slack alpha"] });
     expect(e.title.startsWith("Question: ")).toBe(true);
     expect(e.title).toContain("@scope/package");
     expect(e.text).toContain("how does @scope/package load?");
@@ -187,7 +187,7 @@ describe("the thread (D10, D22)", () => {
     advance(MIN + 1000);
     await w.drive();
     await w.drive();
-    expect(w.posts().filter((p) => p.startsWith("Queued"))).toEqual(["Queued behind other work in alpha (task sv-2)."]);
+    expect(w.posts().filter((p) => p.startsWith("Queued"))).toEqual(["Queued behind other work in alpha."]);
     expect(w.hub.sv.due(Date.now())).not.toBe(Date.now()); // the line is sent: nothing hot-loops
     await w.line(code, "review pr-signoff Waiting for you: PR sign-off");
     await w.drive();
@@ -211,7 +211,7 @@ describe("the thread (D10, D22)", () => {
     advance(MIN + 1000);
     await w.drive();
     await w.drive();
-    expect(w.posts().filter((p) => p.startsWith("Still"))).toEqual(["Still working on it (task sv-2)."]);
+    expect(w.posts().filter((p) => p.startsWith("Still"))).toEqual(["Still working on it."]);
     advance(15 * MIN);
     await w.drive();
     expect(w.posts().filter((p) => p.startsWith("Still"))).toHaveLength(1);
