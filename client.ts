@@ -1,8 +1,8 @@
 // The Slack channel's client: the chat tasks' lines and reactions, and the owner DMs. One `slackCall` helper (the fetch and log shape: the outcome only, never the token or a body) and the methods
 // the outbound uses. The bot token of a workspace is SLACK_BOT_TOKEN__<SFX> (scopes: chat:write, reactions:write). The DMs (the
 // signature-failure alert and the core's task DMs) go from each workspace's own bot to that workspace's member (SLACK_BOT_TOKEN__<SFX> + ALERT_SLACK_MEMBER__<SFX>); off unless a target has both
-// set. Nothing a sandbox wrote reaches Slack except through slackText.
-import type { Env } from "./channel-contract.ts";
+// set. Nothing a sandbox wrote reaches Slack except through slackText (plain text) and slackBlock (the Markdown block).
+import type { Env, Notice } from "./channel-contract.ts";
 
 /** A configured value: a non-empty string that is not a `REPLACE...` placeholder of the secrets template. */
 const ok = (v: unknown): v is string => typeof v === "string" && v !== "" && !v.startsWith("REPLACE");
@@ -11,13 +11,15 @@ export const suffixOf = (name: string): string => name.toUpperCase().replace(/-/
 
 /** What the outbound needs of Slack, per workspace. */
 export interface SlackLike {
-  /** True when Slack accepted the message. `text` is already sanitised by the caller. */
-  post(channel: string, thread: string, text: string): Promise<boolean>;
+  /** True when Slack accepted the message. `text` and `markdown` are already sanitised by the caller; with `markdown`, `text` is what a notification shows. */
+  post(channel: string, thread: string, text: string, markdown?: string): Promise<boolean>;
   react(channel: string, ts: string, name: string, add: boolean): Promise<void>;
 }
 
 const API = "https://slack.com/api/";
 const TIMEOUT_MS = 10_000;
+/** A refusal that names blocks or markdown (`invalid_blocks`, `msg_blocks_too_long`, ...): the same post is refused every time, unlike a rate limit or an auth error. */
+const BAD_BLOCK = /block|markdown/;
 
 /** The workspace's own bot token, or null. The unsuffixed SLACK_BOT_TOKEN is not used: it may belong to another workspace. */
 export const botToken = (env: Env, ws: string): string | null => {
@@ -48,9 +50,14 @@ export async function slackCall(token: string, method: string, body: Record<stri
 
 export function slackClient(token: string, fetchFn: typeof fetch = fetch): SlackLike {
   return {
-    async post(channel, thread, text) {
-      // parse "none": Slack makes no mention or link of anything in the text; unfurling is off as well
-      return (await slackCall(token, "chat.postMessage", { channel, thread_ts: thread, text, parse: "none", unfurl_links: false, unfurl_media: false }, fetchFn)).ok;
+    async post(channel, thread, text, markdown) {
+      // parse "none": Slack makes no mention or link of anything in the fallback text; in the block only the links the core vouched render as links (slackBlock); unfurling is off
+      const body = { channel, thread_ts: thread, text, parse: "none", unfurl_links: false, unfurl_media: false };
+      const send = (b: Record<string, unknown>) => slackCall(token, "chat.postMessage", b, fetchFn);
+      let r = await send(markdown ? { ...body, blocks: [{ type: "markdown", text: markdown }] } : body);
+      // a refused block would be refused on every retry: the text alone still arrives
+      if (markdown && !r.ok && BAD_BLOCK.test(r.error ?? "")) r = await send(body);
+      return r.ok;
     },
     async react(channel, ts, name, add) {
       await slackCall(token, add ? "reactions.add" : "reactions.remove", { channel, timestamp: ts, name }, fetchFn);
@@ -132,4 +139,68 @@ export function slackText(s: string, max = ANSWER_MAX): string {
     t = `${cut.replace(/&[a-z]*$/, "").trimEnd()}…`;
   }
   return t;
+}
+
+/** Markdown as Slack writes it: bold in single asterisks, a heading as a bold line, `•` for a list. Code is left as it is
+ * (taken out first, put back last). */
+export function slackMarkdown(text: string): string {
+  const code: string[] = [];
+  return text
+    .replaceAll("\0", "")
+    .replace(/```[\s\S]*?(?:```|$)|`[^`\n]+`/g, (c) => `\0${code.push(c) - 1}\0`)
+    .replace(/^#{1,6}[ \t]+(.+)$/gm, (_, h: string) => `**${h.replaceAll("**", "").trim()}**`)
+    .replace(/(?<![\w/*])\*\*(?=\S)(.+?)\*\*(?![\w/*])/g, "*$1*") // not the ** of a path such as src/**/x
+    .replace(/^([ \t]*)[-*][ \t]+/gm, "$1• ")
+    .replace(/\0(\d+)\0/g, (_, n: string) => code[Number(n)]!);
+}
+
+type Link = NonNullable<Notice["links"]>[number];
+
+/** The core's links that have the contract's shape; any other pair is ignored. */
+const vouched = (links: Link[]): Link[] => links.filter((l) => /^[^\[\]()\n\r]+$/.test(l.label) && /^https:\/\/[^\s|<>()\[\]]+$/.test(l.url));
+/** The exact text that renders as a link: matched whole, so the label is always the core's. */
+const literal = (l: Link): string => `[${l.label}](${l.url})`;
+/** A vouched link as posted: no `@` in its label mentions, and no `_` at a word's edge (`__init__.py`) reads as emphasis. */
+const posted = (l: Link): string => literal({ label: l.label.replace(/@/g, "@\u200d").replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "\\_"), url: l.url });
+
+/** A notice's text for notifications: each vouched link as its label, then as slackText sends it. */
+export function fallbackText(s: string, max = ANSWER_MAX, links: Link[] = []): string {
+  return slackText(slackMarkdown(vouched(links).reduce((t, l) => t.replaceAll(literal(l), () => l.label), s)), max);
+}
+
+/** The only model Markdown that reaches Slack's markdown block. The vouched links are set aside; in the rest every mention is removed, what is left of `<`, `@` and a character entity is
+ * broken with a zero-width character, and no image, link or reference definition survives. Then the links go back and the text is cut to `max` at a word boundary, never inside a link. */
+export function slackBlock(s: string, max = ANSWER_MAX, links: Link[] = []): string {
+  const kept = vouched(links);
+  // clean() left no NUL, so no text can forge a placeholder
+  const held = kept.reduce((t, l, i) => t.replaceAll(literal(l), `\0${i}\0`), clean(s));
+  const safe = held
+    .replace(/<![^>]*>/g, "")
+    .replace(/<@[^>]*>/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, "$1 ($2)")
+    .replace(/!\[/g, "!\u200b[")
+    .replace(/^([ \t>*+\-\d.)]*)(\[(?:\\[\s\S]|[^\]\\])+\]:)/gm, "$1\u200b$2") // also inside a quote or list item, and with `\]` in its label
+    .replace(/\]\(/g, "]\u200b(")
+    // last, since a pass above can join `<` to `!channel`; also over a backslash, which Markdown drops
+    .replace(/<(?=\\*[A-Za-z!@#/])/g, "<\u200b")
+    .replace(/&(?=\\*(?:#|[A-Za-z0-9]+\\*;))/g, "&\u200b")
+    .replace(/@/g, "@\u200d")
+    .trim();
+  let t = "";
+  const spans: [number, number][] = [];
+  safe.split(/\0(\d+)\0/).forEach((part, i) => {
+    if (i % 2 === 0) return void (t += part);
+    const l = kept[Number(part)]!;
+    if (t.endsWith("!")) t += "\u200b"; // never an image
+    const from = t.length;
+    t += posted(l);
+    spans.push([from, t.length]);
+  });
+  if (t.length <= max) return t;
+  let cut = max - 1;
+  const space = Math.max(t.lastIndexOf(" ", cut - 1), t.lastIndexOf("\n", cut - 1));
+  if (space > Math.max(0, max - 200)) cut = space;
+  cut = spans.find(([from, to]) => from < cut && cut < to)?.[0] ?? cut;
+  return `${t.slice(0, cut).trimEnd()}…`;
 }

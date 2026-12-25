@@ -2,8 +2,8 @@
 // (hub-slack.test.ts) runs it on Kittu's hub.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import plugin from "../index.ts";
-import { ANSWER_MAX, postDm, slackClient, slackText } from "../client.ts";
-import type { ChannelEvent, Json } from "../channel-contract.ts";
+import { ANSWER_MAX, fallbackText, MENTION_TO_ANSWER, postDm, slackBlock, slackClient, slackMarkdown, slackText } from "../client.ts";
+import type { ChannelEvent, Env, Host, Json, Notice } from "../channel-contract.ts";
 
 // The signature below is a literal computed with `openssl dgst -sha256 -hmac`.
 const SLACK_BODY = '{"type":"event_callback","event_id":"Ev1"}';
@@ -88,6 +88,106 @@ describe("the posted text", () => {
   });
 });
 
+const URL_A = "https://github.com/o/r/blob/abc/src/a.ts#L1";
+const A = { label: "src/a.ts:1", url: URL_A };
+const LINK = `[${A.label}](${A.url})`;
+const block = (s: string, links = [A], max?: number) => slackBlock(s, max, links);
+
+describe("the markdown block", () => {
+  it("renders a vouched link; any other link is text and an image its alt text", () => {
+    expect(block(`## H\n- one (${LINK})`)).toBe(`## H\n- one (${LINK})`);
+    expect(block("[click](https://evil/x) ![a cat](https://evil/c.png)")).toBe("click (https://evil/x) a cat");
+    expect(block(`[click here](${URL_A})`)).toBe(`click here (${URL_A})`);
+    expect(block(LINK, [])).toBe(`${A.label} (${URL_A})`);
+  });
+  it("a model's label cannot ride on a vouched link", () => {
+    expect(block(`[evil ${LINK}`)).toBe(`[evil ${LINK}`);
+    expect(block(`[evil ${LINK}](https://evil)`)).toBe(`evil ${LINK} (https://evil)`);
+    expect(block(`![alt ${LINK}](x)`)).toBe(`alt ${LINK}`);
+  });
+  it("a forged placeholder is not a link", () => {
+    expect(block("a \u00000\u0000 b")).toBe("a 0 b");
+  });
+  it("neutralises mentions, entities, autolinks and reference definitions", () => {
+    const cases: [string, string][] = [
+      ["<!channel> <@U1> hi", "hi"],
+      ["@here", "@\u200dhere"],
+      ["&lt;!channel&gt; &#64;here a & b", "&\u200blt;!channel&\u200bgt; &\u200b#64;here a & b"],
+      ["<https://x|y> <b> </b> <#C1> a < b", "<\u200bhttps://x|y> <\u200bb> <\u200b/b> <\u200b#C1> a < b"],
+      ["> [r]: https://evil\n- [a\\]]: https://evil", "> \u200b[r]: https://evil\n- \u200b[a\\]]: https://evil"],
+      ["![alt][r]", "!\u200b[alt][r]"],
+      // a backslash, which Markdown drops, and a flattened link, which joins its label to what is before it
+      ["<\\!channel> <\\#C1> &lt\\;!here> &\\#64;here", "<\u200b\\!channel> <\u200b\\#C1> &\u200blt\\;!here> &\u200b\\#64;here"],
+      ["<[!channel>](x) <[#C1>](x) &[lt;!here>](x)", "<\u200b!channel> (x) <\u200b#C1> (x) &\u200blt;!here> (x)"],
+      ["https://x.io/?a=1&b=2 a <= b", "https://x.io/?a=1&b=2 a <= b"],
+    ];
+    for (const [input, out] of cases) expect(block(input), input).toBe(out);
+  });
+  it("ignores a pair whose label or URL breaks the shape", () => {
+    for (const l of [{ label: "a(b)", url: URL_A }, { label: "a\nb", url: URL_A }, { label: "a", url: "http://x.io/a" }, { label: "a", url: "https://x.io/a|b" }]) {
+      expect(block(`[${l.label}](${l.url})`, [l]), JSON.stringify(l)).not.toContain(`](${l.url})`);
+    }
+  });
+  it("escapes an underscore at a word's edge in a vouched link's label, so it is not emphasis", () => {
+    const l = { label: "a_b/__init__.py:5", url: "https://x.io/a_b/__init__.py" };
+    expect(block(`[${l.label}](${l.url})`, [l])).toBe(`[a_b/\\_\\_init\\_\\_.py:5](${l.url})`);
+  });
+  it("is never an image: `!` before a vouched link is broken off", () => {
+    expect(block(`!${LINK}`)).toBe(`!\u200b${LINK}`);
+  });
+  it("cuts at a word boundary and never inside a link", () => {
+    const spaced = { label: "my file.ts:1", url: URL_A };
+    const lit = `[${spaced.label}](${URL_A})`;
+    for (const [link, l] of [[A, LINK], [spaced, lit]] as const) {
+      for (let max = 6; max < 4 + l.length + 6; max++) {
+        const out = block(`abc ${l} tail`, [link], max);
+        expect(out.length).toBeLessThanOrEqual(max);
+        expect(out.includes(l) || !out.includes("["), out).toBe(true);
+      }
+    }
+    expect(block("word ".repeat(1000)).endsWith("word…")).toBe(true);
+    expect(block("x".repeat(50), [], 10)).toBe(`${"x".repeat(9)}…`);
+  });
+  it("shows a vouched link in the fallback text as its label alone", () => {
+    expect(fallbackText(`## H\n- x (${LINK})`, ANSWER_MAX, [A])).toBe("*H*\n• x (src/a.ts:1)");
+  });
+});
+
+describe("slackMarkdown", () => {
+  it("writes Slack's bold, headings and lists, and leaves code and paths alone", () => {
+    expect(slackMarkdown("## Head\n**x** and `**raw**`\n- one\n```\n# - **no**\n```")).toBe("*Head*\n*x* and `**raw**`\n• one\n```\n# - **no**\n```");
+    expect(slackMarkdown("src/**/*.ts and test/**/*.ts")).toBe("src/**/*.ts and test/**/*.ts");
+    expect(slackMarkdown("a \u00000\u0000 `b`")).toBe("a 0 `b`");
+  });
+});
+
+describe("notify", () => {
+  const origin = { thread: "C1:1.0", meta: null };
+  const notify = async (n: Partial<Notice>) => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const posts: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_u: unknown, init: RequestInit) => (posts.push(JSON.parse(String(init.body))), Response.json({ ok: true })));
+    const env = { SLACK_BOT_TOKEN__WS: "xoxb-1" } as unknown as Env;
+    const sent = await plugin.outbound({} as Host, env).notify!("ws", origin as never, { id: "k", mode: "final", text: "", finished: true, task: null, ...n });
+    vi.unstubAllGlobals();
+    return { sent, posts };
+  };
+
+  it("posts the text as a fallback and one markdown block", async () => {
+    const { sent, posts } = await notify({ text: `## H\n${LINK}`, links: [A] });
+    expect(sent).toBe(true);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ text: "*H*\nsrc/a.ts:1", blocks: [{ type: "markdown", text: `## H\n${LINK}` }] });
+    expect(posts[0]!.blocks).toHaveLength(1);
+  });
+  it("uses the fallback when the text is only markup; posts nothing when both are empty, but an ask keeps its answer line", async () => {
+    expect((await notify({ text: "<!channel>", fallback: "**done**" })).posts[0]).toMatchObject({ text: "*done*", blocks: [{ type: "markdown", text: "**done**" }] });
+    expect(await notify({ text: "<!channel>" })).toEqual({ sent: false, posts: [] });
+    expect((await notify({ text: "<!channel>", mode: "ask" })).posts[0]).toMatchObject({ text: MENTION_TO_ANSWER, blocks: [{ type: "markdown", text: MENTION_TO_ANSWER }] });
+    expect((await notify({ text: "ok?", mode: "ask" })).posts[0]).toMatchObject({ text: `ok?\n\n${MENTION_TO_ANSWER}`, blocks: [{ type: "markdown", text: `ok?\n\n${MENTION_TO_ANSWER}` }] });
+  });
+});
+
 describe("the Slack client", () => {
   let logs: string[];
   beforeEach(() => {
@@ -116,6 +216,24 @@ describe("the Slack client", () => {
     expect(JSON.parse(seen[1].body)).toEqual({ channel: "C1", timestamp: "100.5", name: "eyes" });
     expect(seen[0].headers.get("authorization")).toBe("Bearer xoxb-secret");
     expect(logs.join("\n")).not.toContain("xoxb-secret");
+  });
+
+  it("posts Markdown as one block beside the text; a refused block is posted again as text alone", async () => {
+    for (const error of ["invalid_blocks", "invalid_blocks_format", "msg_blocks_too_long", "invalid_markdown_block"]) {
+      const { seen, f } = fake((_m, body) => (body.includes("blocks") ? { ok: false, error } : { ok: true }));
+      expect(await slackClient("t", f).post("C1", "1.1", "hi", "## hi")).toBe(true);
+      const [first, second] = seen.map((s) => JSON.parse(s.body));
+      expect(first).toMatchObject({ text: "hi", blocks: [{ type: "markdown", text: "## hi" }] });
+      expect(second).toEqual({ channel: "C1", thread_ts: "1.1", text: "hi", parse: "none", unfurl_links: false, unfurl_media: false });
+    }
+  });
+
+  it("any other refusal is a plain failure: one post", async () => {
+    for (const error of ["ratelimited", "invalid_auth", "not_in_channel"]) {
+      const { seen, f } = fake(() => ({ ok: false, error }));
+      expect(await slackClient("t", f).post("C1", "1.1", "hi", "## hi")).toBe(false);
+      expect(seen).toHaveLength(1);
+    }
   });
 
   it("any failure is false, never a throw", async () => {

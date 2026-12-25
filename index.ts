@@ -2,7 +2,7 @@
 // tasks in their threads (sanitised, a question with the fixed answer line), the reactions on the mention, and the owner DMs. Nothing here logs
 // a body, a token or a secret.
 import type { ChannelEvent, ChannelModule, Env, Origin } from "./channel-contract.ts";
-import { ASK_MAX, botToken, MENTION_TO_ANSWER, ownerDm, slackClient, slackText } from "./client.ts";
+import { ANSWER_MAX, ASK_MAX, botToken, fallbackText, MENTION_TO_ANSWER, ownerDm, slackBlock, slackClient } from "./client.ts";
 
 /** A delivery whose timestamp is further off than this is stale. */
 const SKEW_S = 5 * 60;
@@ -105,15 +105,22 @@ const slack: ChannelModule = {
     return e.shape === "question" && !botToken(env, ws) ? { ...e, ignored: "no chat home" } : e;
   },
   outbound: (_host, env) => ({
-    /** Every mode posts in the thread, through slackText; a question adds the answer line. Nothing is posted for a line that sanitises to nothing. */
+    /** Every mode posts in the thread: a Markdown block (slackBlock) with a plain fallback text; a question adds the answer line to both. Nothing is posted for a line that sanitises to nothing. */
     async notify(ws, o, n) {
       const at = place(o);
       const c = client(env, ws);
       if (!at || !c) return false;
       const ask = n.mode === "ask";
-      const m = slackText(n.text, ask ? ASK_MAX : undefined) || (n.fallback ? slackText(n.fallback) : "");
-      if (!m && !ask) return false;
-      return c.post(at.channel, at.thread, ask ? [m, MENTION_TO_ANSWER].filter(Boolean).join("\n\n") : m);
+      const max = ask ? ASK_MAX : ANSWER_MAX;
+      let source = n.text;
+      let md = slackBlock(source, max, n.links);
+      if (!md) {
+        source = n.fallback ?? "";
+        md = slackBlock(source, max, n.links);
+      }
+      if (!md && !ask) return false;
+      const line = (m: string) => (ask ? [m, MENTION_TO_ANSWER].filter(Boolean).join("\n\n") : m);
+      return c.post(at.channel, at.thread, line(fallbackText(source, max, n.links)), line(md));
     },
     async mark(ws, o, m) {
       const at = place(o);

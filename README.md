@@ -14,7 +14,7 @@ Nothing here logs a body, a token or a secret.
 | File | What |
 | --- | --- |
 | `index.ts` | the plugin module (`export default`: kind `slack`, verify, challenge, tenant, normalize, admit, outbound with `mark`, the owner DM, `homeCheck`) |
-| `client.ts` | the Web API client (`chat.postMessage`, reactions), `slackText` (escapes and strips every mention), the DM |
+| `client.ts` | the Web API client (`chat.postMessage`, reactions), `slackText` (plain text: escapes and strips every mention), `slackBlock` (the Markdown block: only links the core built render), `slackMarkdown`, the DM |
 | `channel-contract.ts` | a byte copy of Kittu's channel contract; the only thing the plugin imports from Kittu |
 | `test/index.test.ts` | unit tests (verify, the handshake, normalize, the home check, the posted text, the client, the DM) |
 | `test/hub-slack.test.ts` | the host suite: questions on Kittu's hub (the thread, the timing lines, who may ask) |
