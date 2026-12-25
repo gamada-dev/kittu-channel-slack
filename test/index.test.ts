@@ -116,6 +116,10 @@ describe("the markdown block", () => {
       ["<https://x|y> <b> </b> <#C1> a < b", "<\u200bhttps://x|y> <\u200bb> <\u200b/b> <\u200b#C1> a < b"],
       ["> [r]: https://evil\n- [a\\]]: https://evil", "> \u200b[r]: https://evil\n- \u200b[a\\]]: https://evil"],
       ["![alt][r]", "!\u200b[alt][r]"],
+      // a backslash, which Markdown drops, and a flattened link, which joins its label to what is before it
+      ["<\\!channel> <\\#C1> &lt\\;!here> &\\#64;here", "<\u200b\\!channel> <\u200b\\#C1> &\u200blt\\;!here> &\u200b\\#64;here"],
+      ["<[!channel>](x) <[#C1>](x) &[lt;!here>](x)", "<\u200b!channel> (x) <\u200b#C1> (x) &\u200blt;!here> (x)"],
+      ["https://x.io/?a=1&b=2 a <= b", "https://x.io/?a=1&b=2 a <= b"],
     ];
     for (const [input, out] of cases) expect(block(input), input).toBe(out);
   });
@@ -123,6 +127,10 @@ describe("the markdown block", () => {
     for (const l of [{ label: "a(b)", url: URL_A }, { label: "a\nb", url: URL_A }, { label: "a", url: "http://x.io/a" }, { label: "a", url: "https://x.io/a|b" }]) {
       expect(block(`[${l.label}](${l.url})`, [l]), JSON.stringify(l)).not.toContain(`](${l.url})`);
     }
+  });
+  it("escapes an underscore at a word's edge in a vouched link's label, so it is not emphasis", () => {
+    const l = { label: "a_b/__init__.py:5", url: "https://x.io/a_b/__init__.py" };
+    expect(block(`[${l.label}](${l.url})`, [l])).toBe(`[a_b/\\_\\_init\\_\\_.py:5](${l.url})`);
   });
   it("is never an image: `!` before a vouched link is broken off", () => {
     expect(block(`!${LINK}`)).toBe(`!\u200b${LINK}`);
@@ -138,6 +146,7 @@ describe("the markdown block", () => {
       }
     }
     expect(block("word ".repeat(1000)).endsWith("word…")).toBe(true);
+    expect(block("x".repeat(50), [], 10)).toBe(`${"x".repeat(9)}…`);
   });
   it("shows a vouched link in the fallback text as its label alone", () => {
     expect(fallbackText(`## H\n- x (${LINK})`, ANSWER_MAX, [A])).toBe("*H*\n• x (src/a.ts:1)");

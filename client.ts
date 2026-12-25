@@ -160,6 +160,8 @@ type Link = NonNullable<Notice["links"]>[number];
 const vouched = (links: Link[]): Link[] => links.filter((l) => /^[^\[\]()\n\r]+$/.test(l.label) && /^https:\/\/[^\s|<>()\[\]]+$/.test(l.url));
 /** The exact text that renders as a link: matched whole, so the label is always the core's. */
 const literal = (l: Link): string => `[${l.label}](${l.url})`;
+/** A vouched link as posted: no `@` in its label mentions, and no `_` at a word's edge (`__init__.py`) reads as emphasis. */
+const posted = (l: Link): string => literal({ label: l.label.replace(/@/g, "@\u200d").replace(/(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "\\_"), url: l.url });
 
 /** A notice's text for notifications: each vouched link as its label, then as slackText sends it. */
 export function fallbackText(s: string, max = ANSWER_MAX, links: Link[] = []): string {
@@ -175,14 +177,15 @@ export function slackBlock(s: string, max = ANSWER_MAX, links: Link[] = []): str
   const safe = held
     .replace(/<![^>]*>/g, "")
     .replace(/<@[^>]*>/g, "")
-    .replace(/<(?=[A-Za-z!@#/])/g, "<\u200b")
-    .replace(/&(?=#|[A-Za-z]+;)/g, "&\u200b")
-    .replace(/@/g, "@\u200d")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\(([^)\s]*)[^)]*\)/g, "$1 ($2)")
     .replace(/!\[/g, "!\u200b[")
     .replace(/^([ \t>*+\-\d.)]*)(\[(?:\\[\s\S]|[^\]\\])+\]:)/gm, "$1\u200b$2") // also inside a quote or list item, and with `\]` in its label
     .replace(/\]\(/g, "]\u200b(")
+    // last, since a pass above can join `<` to `!channel`; also over a backslash, which Markdown drops
+    .replace(/<(?=\\*[A-Za-z!@#/])/g, "<\u200b")
+    .replace(/&(?=\\*(?:#|[A-Za-z0-9]+\\*;))/g, "&\u200b")
+    .replace(/@/g, "@\u200d")
     .trim();
   let t = "";
   const spans: [number, number][] = [];
@@ -191,13 +194,13 @@ export function slackBlock(s: string, max = ANSWER_MAX, links: Link[] = []): str
     const l = kept[Number(part)]!;
     if (t.endsWith("!")) t += "\u200b"; // never an image
     const from = t.length;
-    t += literal({ label: l.label.replace(/@/g, "@\u200d"), url: l.url });
+    t += posted(l);
     spans.push([from, t.length]);
   });
   if (t.length <= max) return t;
   let cut = max - 1;
   const space = Math.max(t.lastIndexOf(" ", cut - 1), t.lastIndexOf("\n", cut - 1));
-  if (space > max - 200) cut = space;
+  if (space > Math.max(0, max - 200)) cut = space;
   cut = spans.find(([from, to]) => from < cut && cut < to)?.[0] ?? cut;
   return `${t.slice(0, cut).trimEnd()}…`;
 }
